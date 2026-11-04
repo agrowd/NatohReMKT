@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import axios from 'axios';
 import QRCode from 'react-qr-code';
@@ -319,35 +319,65 @@ function App() {
     };
 }, [user]);
 
-  // Sincronización periódica de respaldo cuando el modal está abierto, en transición o con campaña activa
+  // Función de actualización y sincronización de estado de WhatsApp
+  const refreshStatus = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await axios.get(`${API_URL}/api/whatsapp/status`);
+      if (res.data) {
+        if (res.data.status) {
+          setStatus(prev => {
+            if (prev !== res.data.status) {
+              if (res.data.status === 'BOT ONLINE') fetchLabels();
+              return res.data.status;
+            }
+            return prev;
+          });
+        }
+        if (res.data.qr !== undefined && res.data.status === 'ESPERANDO ESCANEO') setQr(res.data.qr);
+        if (res.data.pairingCode !== undefined && res.data.status === 'CÓDIGO GENERADO') setPairingCode(res.data.pairingCode);
+        if (res.data.activeCampaign) {
+          setActiveCampaign(res.data.activeCampaign);
+        } else if (activeCampaign && !res.data.activeCampaign) {
+          setActiveCampaign(null);
+          if (res.data.lastCampaignResult) setLastCampaignResult(res.data.lastCampaignResult);
+        }
+      }
+    } catch (e) {
+      // Ignorar caídas momentáneas de red
+    }
+  }, [user, activeCampaign]);
+
+  // Sincronización periódica y Heartbeat continuo (con recuperación inmediata por foco de ventana y reconexión socket)
   useEffect(() => {
     if (!user) return;
+    const isHighPriority = showQrModal || 
+                          status === 'INICIANDO' || 
+                          status === 'GENERANDO CÓDIGO' || 
+                          status === 'CONECTANDO...' || 
+                          Boolean(activeCampaign);
+    const intervalTime = isHighPriority ? 2000 : 5000;
+
     const interval = setInterval(() => {
-      const needsPoll = showQrModal || 
-                        status === 'INICIANDO' || 
-                        status === 'GENERANDO CÓDIGO' || 
-                        status === 'CONECTANDO...' || 
-                        Boolean(activeCampaign);
-      if (needsPoll) {
-        axios.get(`${API_URL}/api/whatsapp/status`).then(res => {
-          if (res.data) {
-            if (res.data.status && res.data.status !== status) {
-              setStatus(res.data.status);
-            }
-            if (res.data.qr !== undefined && res.data.status === 'ESPERANDO ESCANEO') setQr(res.data.qr);
-            if (res.data.pairingCode !== undefined && res.data.status === 'CÓDIGO GENERADO') setPairingCode(res.data.pairingCode);
-            if (res.data.activeCampaign) {
-              setActiveCampaign(res.data.activeCampaign);
-            } else if (activeCampaign && !res.data.activeCampaign) {
-              setActiveCampaign(null);
-              if (res.data.lastCampaignResult) setLastCampaignResult(res.data.lastCampaignResult);
-            }
-          }
-        }).catch(() => {});
-      }
-    }, 2500);
-    return () => clearInterval(interval);
-  }, [user, showQrModal, status, activeCampaign]);
+      refreshStatus();
+    }, intervalTime);
+
+    const onFocus = () => refreshStatus();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshStatus();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    socket.on('connect', onFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      socket.off('connect', onFocus);
+    };
+  }, [user, showQrModal, status, activeCampaign, refreshStatus]);
 
   const getStatusInfo = (st) => {
     switch (st) {
@@ -794,7 +824,17 @@ function App() {
   const fetchFlows = async () => { try { const res = await axios.get(`${API_URL}/api/flows`); setSavedFlows(res.data || []); } catch (e) {} };
 
   const startCampaign = async () => {
-    if (status !== 'BOT ONLINE') return alert('Bot desconectado. Encendé el bot y vinculá WhatsApp primero.');
+    // 1. Verificación en tiempo real contra el servidor antes de proceder
+    try {
+      const statusRes = await axios.get(`${API_URL}/api/whatsapp/status`);
+      if (statusRes.data && statusRes.data.status !== 'BOT ONLINE') {
+        setStatus(statusRes.data.status);
+        return alert(`El bot de WhatsApp no está conectado (Estado actual: ${statusRes.data.status}). Verificá que esté "BOT EN LÍNEA" antes de lanzar.`);
+      }
+    } catch (err) {
+      return alert('No se pudo verificar la conexión con el bot. Por favor recargá la página.');
+    }
+
     if (selectedLabels.length === 0 && selectedVirtualLists.length === 0) return alert('Seleccioná al menos una etiqueta nativa o una lista virtual');
     
     setIsLaunchingCampaign(true);
@@ -818,7 +858,8 @@ function App() {
       setTimeout(() => setBotFeedback(null), 6000);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { 
-      alert("Error al lanzar: " + (e.response?.data?.error || e.message)); 
+      const errMsg = e.response?.data?.error || e.message;
+      alert("Error al lanzar: " + errMsg); 
     } finally {
       setIsLaunchingCampaign(false);
     }

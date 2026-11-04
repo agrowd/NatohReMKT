@@ -898,6 +898,13 @@ app.post('/api/campaigns/preview-audience', async (req, res) => {
 app.post('/api/campaigns', async (req, res) => {
     const { flowId, labelIds = [], virtualListIds = [], config } = req.body; 
     try {
+        const botStatus = getStatus().status;
+        if (botStatus !== 'BOT ONLINE') {
+            return res.status(400).json({ 
+                error: `El bot de WhatsApp no está conectado (Estado actual: ${botStatus}). Por favor verificá que esté "BOT EN LÍNEA" antes de lanzar.` 
+            });
+        }
+
         if (activeCampaign && activeCampaign.status === 'running') {
             console.log(`[ENGINE] Deteniendo campaña activa previa ${activeCampaign.campaignId} antes de iniciar nueva.`);
             db.prepare("UPDATE campaigns SET status = 'cancelled' WHERE id = ?").run(activeCampaign.campaignId);

@@ -186,6 +186,7 @@ const startClient = async (pairingPhoneNumber = null, forceRestart = false) => {
         cleanChromiumLocks();
 
         const clientOptions = {
+            authTimeoutMs: 120000,
             authStrategy: new LocalAuth({ dataPath: sessionDir }),
             puppeteer: {
                 headless: true,
