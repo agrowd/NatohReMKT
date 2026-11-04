@@ -570,3 +570,32 @@ El usuario reporta: "Selecciono la lista virtual de luz o hifu, me da como resul
    - Compilación exitosa de Vite en 607ms.
    - Despliegue en VPS `149.50.128.73` (`natoh-ui` y `natoh-api`).
    - Bot online y sesión de WhatsApp Web intacta.
+
+
+---
+
+## Sesión: Blindaje de Conexión, Heartbeat Continuo y Campaña Detenida (2026-11-04)
+
+### Consulta del Usuario
+"Quiero iniciar una campaña y me aparece esto" (Adjunta captura mostrando el banner: `⏹️ Campaña Detenida: Se enviaron 0 de 1733 mensajes exitosamente (1 con error)`).
+
+### Causa Raíz
+1. Durante un arranque previo en VPS, `whatsapp-web.js` lanzó `Init Error: auth timeout` debido a que el timeout por defecto de la librería es de 30 segundos (`authTimeoutMs: 30000`). En VPS bajo carga de CPU/red, el navegador tardó unos segundos más en inyectar `window.Debug?.VERSION`, lo que dejó el bot en `DESCONECTADO`.
+2. En `client/src/App.jsx`, el sondeo periódico (`setInterval`) sólo operaba si el bot estaba `INICIANDO`, con modal abierto o con campaña en marcha. Al estar previamente en `BOT ONLINE`, `needsPoll` era falso. Cuando la pestaña quedaba abierta en segundo plano o el servidor se reiniciaba, la interfaz retenía indefinidamente el estado desactualizado de `🟢 BOT EN LÍNEA`.
+3. El endpoint `POST /api/campaigns` en `server/index.js` no validaba si el bot estaba conectado antes de crear la campaña. Al intentar enviar el primer mensaje mediante `sendMessage()`, éste arrojó `Bot apagado o desconectado`, abortando inmediatamente la campaña y registrando el error en base de datos.
+
+### Solución Implementada
+1. **Ampliación de `authTimeoutMs` (`server/whatsapp.js`):**
+   - Se configuró `authTimeoutMs: 120000` (120s) en `clientOptions`, eliminando falsos timeouts durante el inicio en el VPS.
+2. **Validación Previa en Backend (`server/index.js`):**
+   - En `POST /api/campaigns`, se agregó una guarda que verifica `if (getStatus().status !== 'BOT ONLINE')`, rechazando con HTTP 400 y mensaje claro sin crear registros huérfanos.
+3. **Heartbeat Continuo y Listeners de Reactivación (`client/src/App.jsx`):**
+   - Sondeo continuo en segundo plano cada 5s en reposo (y cada 2s en transiciones críticas).
+   - Listeners instantáneos en `window.addEventListener('focus', ...)`, `document.addEventListener('visibilitychange', ...)` y `socket.on('connect', ...)`.
+   - Verificación de pre-vuelo en vivo al hacer clic en "Lanzar Campaña" para validar la disponibilidad del bot antes de procesar los pasos.
+   - Limpieza automática del banner de la campaña anterior al lanzar una nueva.
+4. **Despliegue y Verificación:**
+   - Compilación exitosa en VPS (`dist/assets/index-D0Tb0Pdc.js`).
+   - Reinicio de PM2 (`natoh-ui` y `natoh-api`).
+   - Sesión de WhatsApp preservada y restaurada automáticamente: `CLIENT AUTHENTICATED` -> `CLIENT READY` -> `BOT ONLINE`.
+   - Etiquetas sincronizadas correctamente (2 en Favoritos, 1 en Pago pendiente, etc.).

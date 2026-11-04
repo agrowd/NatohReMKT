@@ -95,3 +95,17 @@
 3. Bloqueo de doble clic en frontend (`disabled={isRequestingPairing}` + guarda `if (isRequestingPairing) return;`).
 4. Botón de rescate directo en la alerta de rate limit: permite con 1 clic pasar a la pestaña QR y generar el código QR instantáneamente sin esperas.
 **Estado:** ✅ FIXED
+
+## ERR-11: Campaña Abortada con "0 de N con 1 error" por Auth Timeout y Desincronización de UI (2026-11-04)
+**Síntoma:** Al pulsar "Lanzar Campaña" en una lista con audiencia calculada (ej. 1733 contactos), la campaña se detenía instantáneamente en el primer contacto y la UI mostraba la advertencia: `⏹️ Campaña Detenida: Se enviaron 0 de 1733 mensajes exitosamente (1 con error)`. En la tabla `logs` figuraba `message: 'Bot apagado o desconectado'`.
+**Root Cause:**
+1. Durante un arranque previo o reinicio en VPS con carga de CPU/red, `whatsapp-web.js` lanzó `Init Error: auth timeout` porque su configuración por defecto sólo espera 30 segundos (`authTimeoutMs: 30000`) para que WhatsApp Web cargue e inyecte `window.Debug?.VERSION`. Al superar ese tiempo, el cliente abortó la inicialización y el bot quedó en `DESCONECTADO`.
+2. En `client/src/App.jsx`, el sondeo periódico (`setInterval`) sólo se ejecutaba si `status === 'INICIANDO'`, con modal abierto o con campaña en ejecución. Al estar previamente en `BOT ONLINE`, `needsPoll` era falso. Si la pestaña quedaba inactiva o la conexión WebSocket se interrumpía durante un reinicio, la pantalla retenía indefinidamente el badge `🟢 BOT EN LÍNEA`.
+3. El endpoint `POST /api/campaigns` en `server/index.js` creaba la campaña e iniciaba `startCampaignProcess` sin comprobar el estado actual de la conexión de WhatsApp. Al intentar enviar el primer mensaje a través de `sendMessage`, éste lanzaba `Bot apagado o desconectado`, marcando 1 error y cancelando de inmediato la campaña.
+**Solución:**
+1. Configuración de `authTimeoutMs: 120000` (120 segundos) en `clientOptions` dentro de `server/whatsapp.js`, eliminando falsos timeouts durante arranques lentos en VPS.
+2. Validación estricta previa en el endpoint `POST /api/campaigns` de `server/index.js`: si `getStatus().status !== 'BOT ONLINE'`, rechaza la solicitud de inmediato con HTTP 400 y mensaje explicativo claro, sin generar campañas abortadas en base de datos.
+3. Heartbeat continuo y listeners de reactivación en `client/src/App.jsx`: Sondeo permanente de estado en segundo plano cada 5s en reposo (y cada 2s en transiciones), junto con refresco inmediato ante foco de ventana (`window.onfocus`), cambio de pestaña visible (`document.visibilitychange`) y reconexión de socket (`socket.on('connect')`).
+4. Pre-vuelo reactivo en `startCampaign`: consulta el estado fresco de `/api/whatsapp/status` justo antes de enviar la orden de lanzamiento, alertando con claridad al usuario si el bot requiere reconexión.
+**Commit:** `77f24a8`
+**Estado:** ✅ FIXED

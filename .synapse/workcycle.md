@@ -1,34 +1,31 @@
 # Workcycle Log - Sesión Actual
 
-## 📋 Tarea: Telemetría y Feedback en Tiempo Real de Envíos de Campañas (HUD Superior)
+## 📋 Tarea: Resolución de Campaña Detenida ("0 de 1733 con 1 error") y Blindaje de Conexión
 - **Objetivo:**
-  1. Solucionar el problema reportado por el usuario ("No aparece que se estan enviando los mensajes arriba, tiene que decirme en tiempo real").
-  2. Implementar un panel/HUD visual superior prominente que muestre en tiempo real:
-     - Nombre de la campaña y lista/etiqueta seleccionada.
-     - Destinatario actual al que se le está escribiendo (`@federicoromero8`, `Nextemarketing.com`, etc.).
-     - Acción exacta en ejecución ("Enviando mensaje 1/2...", "Pausa anti-bloqueo: 25s restantes para próximo envío...", etc.).
-     - Barra de progreso gruesa y brillante con porcentaje animado.
-     - Contadores legibles de enviados, excluidos y errores.
-     - Botón de detención directa de campaña (`⏹️ DETENER CAMPAÑA`).
-     - Banner de finalización persistente para que no desaparezca de golpe sin que el usuario vea el resultado.
-  3. Prevenir que configuraciones residuales como `batchLimit: 1` terminen campañas prematuramente sin advertencia visible.
+  1. Diagnosticar por qué al pulsar "Lanzar Campaña" apareció: `⏹️ Campaña Detenida: Se enviaron 0 de 1733 mensajes exitosamente (1 con error)`.
+  2. Asegurar que WhatsApp no pierda la sesión bajo ningún motivo y que el usuario pueda lanzar la campaña correctamente.
+  3. Prevenir que desincronizaciones de UI o fallos momentáneos de timeout detengan o aborten campañas a ciegas.
+
 - **Diagnóstico Realizado:**
-  - Al iniciar una campaña, `server/index.js` no emitía `campaign_progress` de inmediato, sino únicamente tras finalizar el envío del primer contacto.
-  - La interfaz utilizaba un `alert()` nativo de navegador ("🚀 ¡Campaña Iniciada!...") que bloqueaba el renderizado del hilo principal de JavaScript de Chrome hasta que el usuario le daba "Aceptar".
-  - En la base de datos se constató que la campaña 99 se ejecutó con éxito y entregó el mensaje en WhatsApp Web a `Nextemarketing.com` (`98256587624560@lid`), pero como `config.batchLimit` estaba en `1` (guardado en `localStorage` de pruebas previas), la campaña se detuvo inmediatamente tras 1 envío (`sentCount >= batchLimit`), emitió `campaign_finished` y la UI reseteó `activeCampaign` a `null`, desapareciendo cualquier indicador antes de que el usuario pudiera percibirlo.
-  - La barra previa en el header era minúscula (4px de alto), escondida en un flex-wrap y no contenía información contextual de qué estaba haciendo el bot.
+  1. En los logs de PM2 (`/root/.pm2/logs/natoh-api-error.log`) y SQLite (`logs`) se encontró que la Campaña 104 falló en el primer contacto con el error: `Bot apagado o desconectado`.
+  2. Previamente, en el arranque del servidor, `whatsapp-web.js` lanzó `Init Error: auth timeout`. Esto ocurrió porque el timeout por defecto de la librería es de sólo 30s (`authTimeoutMs: 30000`). Cuando el VPS tardó unos segundos más en inyectar `window.Debug?.VERSION`, WhatsApp Web abortó la inicialización y el bot quedó en `DESCONECTADO`.
+  3. En `client/src/App.jsx`, el sondeo periódico de estado se apagaba cuando el bot ya figuraba como `BOT ONLINE` (`const needsPoll = ...`). Por lo tanto, si la pestaña del navegador permanecía abierta durante horas o tras una reconexión de red, la interfaz continuaba mostrando un falso `🟢 BOT EN LÍNEA`.
+  4. El endpoint `POST /api/campaigns` en `server/index.js` no validaba si el bot estaba efectivamente conectado antes de registrar y disparar la campaña, lo que provocaba que se abortara de inmediato en el primer contacto y mostrara el banner de "Campaña Detenida: 0 de 1733 (1 con error)".
+
 - **Acciones Implementadas:**
-  1. **Emisión Inmediata y Granular en el Backend (`server/index.js`):**
-     - Emisión instantánea de `campaign_progress` al crear `activeCampaign` con datos de inicio (`currentContact`, `currentAction`).
-     - Emisiones paso a paso: antes de cada contacto, durante el envío de variantes, durante la pausa anti-bloqueo (`leadDelay`) y al finalizar.
-     - Persistencia de `lastCampaignResult` y exposición en `GET /api/whatsapp/status`.
-  2. **Panel / HUD en Tiempo Real en la Cabecera (`client/src/App.jsx`):**
-     - Banner superior full-width con badge pulsing `🔴 EN VIVO`, barra de progreso de 7px con gradiente neón, acción actual en vivo y botón `[⏹️ DETENER CAMPAÑA]`.
-     - Píldora de estado en tiempo real en la barra de navegación superior.
-     - Banner retenido de resumen de última campaña finalizada con botón de cierre manual para que nunca desaparezca sin confirmación visual.
-     - Advertencia destacada de "Límite de lote activo" con botón directo de 1 clic para quitar el límite y enviar a todos los destinatarios.
-     - Reemplazo de alertas modales bloqueantes por notificaciones reactivas.
-- **Resultado de Verificación:**
-  - Compilado Vite exitoso en 607ms sin errores.
-  - Desplegado y reiniciado en VPS (`natoh-ui` y `natoh-api`).
-  - Bot 100% ONLINE con sesión restaurada y sincronizada.
+  1. **Aumento de Timeout de Autenticación (`server/whatsapp.js`):**
+     - Se añadió `authTimeoutMs: 120000` (120 segundos) a la configuración del cliente Puppeteer de WhatsApp Web, otorgando margen de sobra para arranques y re-sincronizaciones en el VPS.
+  2. **Validación Estricta Pre-Lanzamiento en el Backend (`server/index.js`):**
+     - En `app.post('/api/campaigns')`, se incluyó la verificación `if (getStatus().status !== 'BOT ONLINE')`, rechazando con HTTP 400 y mensaje claro si el bot no está listo.
+  3. **Heartbeat Continuo y Listeners Reactivos (`client/src/App.jsx`):**
+     - Sondeo continuo de estado: cada 5s en reposo (y cada 2s durante operaciones activas).
+     - Eventos de reactivación instantánea con `window.addEventListener('focus', refreshStatus)`, `document.addEventListener('visibilitychange', ...)` y `socket.on('connect', ...)`.
+     - Verificación en vivo antes de lanzar en `startCampaign`: consulta directa al backend para certificar que el bot esté en línea antes de enviar la orden de campaña.
+     - Limpieza automática del banner de la campaña previa al pulsar lanzar.
+
+- **Resultado de Verificación en VPS (`149.50.128.73`):**
+  - Desplegado y compilado Vite en 381ms.
+  - Procesos PM2 `natoh-ui` y `natoh-api` reiniciados.
+  - Sesión previa de WhatsApp restaurada automáticamente sin pedir QR ni código.
+  - Endpoint `GET /api/whatsapp/status` responde `BOT ONLINE`, con etiquetas y miembros cargados en SQLite.
+  - Frontend en `http://149.50.128.73:8989` sincronizado y listo para enviar.
