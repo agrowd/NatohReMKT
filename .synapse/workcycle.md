@@ -1,31 +1,28 @@
 # Workcycle Log - Sesión Actual
 
-## 📋 Tarea: Resolución de Campaña Detenida ("0 de 1733 con 1 error") y Blindaje de Conexión
+## 📋 Tarea: Creación de Lista Virtual "Exosomas y Otros" desde `contacts2 (1).vcf`
 - **Objetivo:**
-  1. Diagnosticar por qué al pulsar "Lanzar Campaña" apareció: `⏹️ Campaña Detenida: Se enviaron 0 de 1733 mensajes exitosamente (1 con error)`.
-  2. Asegurar que WhatsApp no pierda la sesión bajo ningún motivo y que el usuario pueda lanzar la campaña correctamente.
-  3. Prevenir que desincronizaciones de UI o fallos momentáneos de timeout detengan o aborten campañas a ciegas.
+  1. Tomar el archivo de Descargas (`C:\Users\Try Hard\Downloads\contacts2 (1).vcf`, verificado SHA-256 idéntico a `/srv/NatohReMKT/contacts2.vcf`) y armar una nueva lista virtual enfocada en Exosomas y demás tratamientos estéticos para dejar de reutilizar siempre la lista virtual `Luz o Hifu` (que ya tenía 1.663 contactos alcanzados en los últimos 60 días).
+  2. Garantizar limpieza de datos: sin solapamiento con `Luz o Hifu`, sin números truncados/inválidos, sin proveedores ni técnicos, y sin afectar la sesión activa de WhatsApp en el VPS.
 
-- **Diagnóstico Realizado:**
-  1. En los logs de PM2 (`/root/.pm2/logs/natoh-api-error.log`) y SQLite (`logs`) se encontró que la Campaña 104 falló en el primer contacto con el error: `Bot apagado o desconectado`.
-  2. Previamente, en el arranque del servidor, `whatsapp-web.js` lanzó `Init Error: auth timeout`. Esto ocurrió porque el timeout por defecto de la librería es de sólo 30s (`authTimeoutMs: 30000`). Cuando el VPS tardó unos segundos más en inyectar `window.Debug?.VERSION`, WhatsApp Web abortó la inicialización y el bot quedó en `DESCONECTADO`.
-  3. En `client/src/App.jsx`, el sondeo periódico de estado se apagaba cuando el bot ya figuraba como `BOT ONLINE` (`const needsPoll = ...`). Por lo tanto, si la pestaña del navegador permanecía abierta durante horas o tras una reconexión de red, la interfaz continuaba mostrando un falso `🟢 BOT EN LÍNEA`.
-  4. El endpoint `POST /api/campaigns` en `server/index.js` no validaba si el bot estaba efectivamente conectado antes de registrar y disparar la campaña, lo que provocaba que se abortara de inmediato en el primer contacto y mostrara el banner de "Campaña Detenida: 0 de 1733 (1 con error)".
+- **Diagnóstico y Hallazgos en el VCF:**
+  1. `contacts2 (1).vcf` contiene 9.425 vCards (4.491 teléfonos únicos válidos tras normalización y validación estricta de longitud).
+  2. Se detectó que el parser VCF previo truncaba líneas `ENCODING=QUOTED-PRINTABLE` con soft line breaks (`=\r\n`) cuando la línea siguiente no tenía espacio inicial, cortando palabras clave como `exoso=mas` o `ecosom=as`. Al desplegar correctamente QP se recuperaron todos los nombres íntegros.
+  3. Se identificaron 1.411 contactos estéticos únicos fuera de `Luz o Hifu`, 100% vírgenes (0 enviados previamente), descartando 41 proveedores/técnicos/alquileres/agencia y 170 teléfonos malformados/incompletos.
 
 - **Acciones Implementadas:**
-  1. **Aumento de Timeout de Autenticación (`server/whatsapp.js`):**
-     - Se añadió `authTimeoutMs: 120000` (120 segundos) a la configuración del cliente Puppeteer de WhatsApp Web, otorgando margen de sobra para arranques y re-sincronizaciones en el VPS.
-  2. **Validación Estricta Pre-Lanzamiento en el Backend (`server/index.js`):**
-     - En `app.post('/api/campaigns')`, se incluyó la verificación `if (getStatus().status !== 'BOT ONLINE')`, rechazando con HTTP 400 y mensaje claro si el bot no está listo.
-  3. **Heartbeat Continuo y Listeners Reactivos (`client/src/App.jsx`):**
-     - Sondeo continuo de estado: cada 5s en reposo (y cada 2s durante operaciones activas).
-     - Eventos de reactivación instantánea con `window.addEventListener('focus', refreshStatus)`, `document.addEventListener('visibilitychange', ...)` y `socket.on('connect', ...)`.
-     - Verificación en vivo antes de lanzar en `startCampaign`: consulta directa al backend para certificar que el bot esté en línea antes de enviar la orden de campaña.
-     - Limpieza automática del banner de la campaña previa al pulsar lanzar.
+  1. **Nuevo Script `server/import-exosomas-list.js`:**
+     - Parser VCF con unfolding Quoted-Printable completo.
+     - Validación estricta de longitud telefónica (13 dígitos para AR `549`, 10–15 para internacionales válidos).
+     - Clasificación por tratamientos: Exosomas (55), Fraxface (68), Dermapen (14), Exilis (8), Capilar/Mesoterapia (3 adicionales a Exosomas Capilares), Arañitas/Láser (220), Vela/VelaSlim/Vela Up (100), Crio/Crioradio/Criolipólisis (47), Radiofrecuencia (6 adicionales a Crioradio), Depilación/Láser/Soprano (374), Limpieza/Cutis/Facial/Rostro (55), Masajes/Drenaje/Reductor (89), Corporal/Body Up/Mío Up/Electrodos/HIMFU/Yeso (87), Botox (2) y Leads Estética de Spa/Groupon/Instagram/Promo/Cartel (283).
+     - Exclusión explícita de `Luz o Hifu`, envíos recientes (<60d) y proveedores/técnicos/agencia (`Nextemarketing`, `Post-venta Body Health`, `Starbene`, `Máquina`, `Alquiler`, etc.).
+     - Upsert seguro en SQLite (`ON CONFLICT(id) DO UPDATE`) para no sobrescribir `last_sent_at` ni `sent_count`, con `busy_timeout = 5000`.
+  2. **Ejecución en Local y VPS (`149.50.128.73`):**
+     - Creada la lista virtual **"Exosomas y Otros"** (`ID: 6`, color `#06b6d4`) en producción sin reiniciar `natoh-api` ni tocar la sesión de WhatsApp.
+     - También creada en la base local (`ID: 2`).
+     - Limpiado archivo temporal residual `server/scratch_inspect_err.js` en el VPS.
 
-- **Resultado de Verificación en VPS (`149.50.128.73`):**
-  - Desplegado y compilado Vite en 381ms.
-  - Procesos PM2 `natoh-ui` y `natoh-api` reiniciados.
-  - Sesión previa de WhatsApp restaurada automáticamente sin pedir QR ni código.
-  - Endpoint `GET /api/whatsapp/status` responde `BOT ONLINE`, con etiquetas y miembros cargados en SQLite.
-  - Frontend en `http://149.50.128.73:8989` sincronizado y listo para enviar.
+- **Verificación en Producción (VPS):**
+  - `GET /api/virtual-lists`: Lista `"Exosomas y Otros"` visible primera en el sidebar (`memberCount: 1411`).
+  - `POST /api/campaigns/preview-audience` (`virtualListIds: [6]`, `exclusionPeriod: '60d'`): `{"total":1410,"excluded":0,"eligible":1410,"exclusionPeriod":"60d"}`.
+  - `GET /api/whatsapp/status`: `BOT ONLINE` sin interrupciones.

@@ -30,7 +30,8 @@ Sistema CRM / Remarketing masivo para WhatsApp orientado a clínicas estéticas.
   - `index.js`: Endpoints REST API, servidor HTTP y Socket.io, bucle de ejecución de campañas.
   - `whatsapp.js`: Integración de `whatsapp-web.js`, Puppeteer, autenticación por QR / Pairing Code, búsquedas y etiquetado.
   - `database.js`: Conexión e inicialización de esquemas SQLite (`natoh.db`).
-  - `import-special-list.js`: Script de importación masiva de contactos VCF (ej. `contacts2.vcf`).
+  - `import-special-list.js`: Script de importación masiva de contactos VCF (`Luz o Hifu`).
+  - `import-exosomas-list.js`: Script de importación limpia de VCF con unfolding Quoted-Printable y validación estricta (`Exosomas y Otros`).
   - `seed-flow-antigravity.js`: Seeding de flujos predeterminados (`EnvioAntigravity`).
 - `.synapse/`: Memoria persistente del proyecto (Ariadne Engine v5.0).
 - `chat.md`: Log de conversación e hitos históricos.

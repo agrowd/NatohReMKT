@@ -599,3 +599,43 @@ El usuario reporta: "Selecciono la lista virtual de luz o hifu, me da como resul
    - Reinicio de PM2 (`natoh-ui` y `natoh-api`).
    - Sesión de WhatsApp preservada y restaurada automáticamente: `CLIENT AUTHENTICATED` -> `CLIENT READY` -> `BOT ONLINE`.
    - Etiquetas sincronizadas correctamente (2 en Favoritos, 1 en Pago pendiente, etc.).
+
+
+---
+
+## Sesión: Verificación de Envíos en Campaña Activa #119 (2026-11-25)
+
+### Consulta del Usuario
+"dice que esta conectado, se conecta, pero cuando quiero enviar la campaña, presiono el boton y no empieza, revisas?"
+
+### Diagnóstico
+1. **La campaña SÍ inició:** Al presionar el botón a las 10:04:43 a.m. se registró la campaña #119 (`Camp. 10:04:43 a.m.`) con 1733 contactos y límite de lote en 50.
+2. **Causa de la percepción de "no empieza":**
+   - Los primeros registros de la cola tenían números incompletos/truncados (11 dígitos en vez de 13 para Argentina).
+   - `resolveTargetChatId` consultaba a WhatsApp Web con timeouts de 8s por intento, lo que provocó que durante los primeros ~3 minutos el contador estuviera en `0` mientras descartaba los inválidos.
+   - La campaña tiene un intervalo de protección anti-bloqueo configurado de **60 a 90 segundos entre contactos** (y 15-30s entre pasos), por lo que los mensajes se envían de forma paulatina y controlada.
+   - El botón principal pasa a estado deshabilitado `CAMPAÑA EN CURSO` para prevenir envíos duplicados al hacer clic repetidamente.
+3. **Estado Actual:**
+   - La campaña está activa y enviando sin problemas en tiempo real en el VPS (van más de 11 mensajes enviados con éxito).
+
+
+---
+
+## Sesión: Creación de Lista Virtual "Exosomas y Otros" desde contacts2 (1).vcf (2026-12-01)
+
+### Consulta del Usuario
+"agarra de descargas el archivo contactos(2) y hace una lista virtual con exosomas etc para no usar siempre la virtual que hay"
+
+### Análisis y Solución Implementada
+1. Se ubicó `C:\Users\Try Hard\Downloads\contacts2 (1).vcf` (9.425 vCards, verificado vía SHA-256 idéntico a `/srv/NatohReMKT/contacts2.vcf` en el VPS).
+2. Se creó el script reutilizable `server/import-exosomas-list.js` con:
+   - Unfolding completo de líneas Quoted-Printable (`=\r\n`) para recuperar nombres y palabras clave completas (ej. `exosomas`, `ecosomas`, `exilis`, `fraxface`).
+   - Normalización y validación estricta de números (13 dígitos para celulares argentinos `549...`), descartando 170 números truncados/inválidos.
+   - Exclusión de todos los contactos pertenecientes a `Luz o Hifu` (1.746), envíos recientes (<60 días) y 41 proveedores/técnicos/alquileres/agencia.
+   - Upsert seguro en SQLite (`ON CONFLICT(id) DO UPDATE`) para preservar historial `last_sent_at` y `sent_count`.
+3. Se ejecutó en local y en el VPS (`natoh.db`) sin reiniciar el bot ni afectar la sesión de WhatsApp.
+
+### Resultado Verificado en VPS
+- Nueva lista virtual creada: **`Exosomas y Otros`** (ID 6, color cian `#06b6d4`, visible primera en *Listas Virtuales*).
+- **1.410 contactos únicos elegibles** (`excluded: 0`, 100% listos para enviar), cubriendo Exosomas (55), Fraxface (68), Dermapen (14), Exilis (8), Capilar/Mesoterapia, Arañitas/Láser (220), Vela/VelaSlim/Vela Up (100), Crio/Crioradio (47), Radiofrecuencia, Depilación/Láser/Soprano (374), Limpieza/Facial/Cutis (55), Masajes/Drenaje (89), Corporal/Body Up/Mío Up/Electrodos/HIMFU/Yeso (87), Botox (2) y Leads de Estética (Spa/Groupon/Instagram/Promo/Cartel: 283).
+- Estado del bot verificado: **`BOT ONLINE`**.
